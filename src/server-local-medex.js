@@ -480,8 +480,8 @@ router.get("/api/drugs/:id/alternatives", (req, res) => {
     });
 });
 
-app.use('/~drugdata/medex', router);
-// app.use('/', router);
+// app.use('/~drugdata/medex', router);
+app.use('/', router);
 
 
 // --------------------------------------------------
