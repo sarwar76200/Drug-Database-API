@@ -412,15 +412,39 @@ router.get("/api/generics/:id", (req, res) => {
 // GET generic from brand id
 // --------------------------------------------------
 
+// router.get("/api/generics", (req, res) => {
+//     const { brand_id } = req.query;
+//     const { markdown } = req.query;
+
+//     const drug = drugs.find(drug => drug.brand_id === Number.parseInt(brand_id || '-1'))
+//     if (!drug) return res.status(404).json(nonexistent_drug);
+
+
+//     let generic = generics.find(generic => generic.generic_name?.toLowerCase() === drug.generic_name?.toLowerCase())
+//     if (!generic) return res.status(404).json(nonexistent_generic);
+
+//     if (Number.parseInt(markdown || '0')) {
+//         generic = Object.fromEntries(Object.entries(generic).map(([key, value]) => [key, getMarkdown(value)]));
+//     }
+
+//     res.json(generic);
+// });
+
+// --------------------------------------------------
+// GET generic from generic name
+// --------------------------------------------------
+
 router.get("/api/generics", (req, res) => {
-    const { brand_id } = req.query;
+    const { generic_name } = req.query;
     const { markdown } = req.query;
 
-    const drug = drugs.find(drug => drug.brand_id === Number.parseInt(brand_id || '-1'))
-    if (!drug) return res.status(404).json(nonexistent_drug);
+    if (!generic_name) {
+        return res.status(400).json({
+            error: "generic_name query parameter is required"
+        });
+    }
 
-
-    let generic = generics.find(generic => generic.generic_name?.toLowerCase() === drug.generic_name?.toLocaleLowerCase())
+    let generic = generics.find(generic => generic.generic_name?.toLowerCase() === generic_name.toLowerCase())
     if (!generic) return res.status(404).json(nonexistent_generic);
 
     if (Number.parseInt(markdown || '0')) {
