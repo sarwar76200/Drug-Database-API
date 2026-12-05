@@ -191,9 +191,9 @@ router.get("/health", (req, res) => {
 });
 
 function getUnitPrice(str) {
-  const match = str.match(/鄑許s*(\d+(?:,\d{3})*(?:\.\d+)?)/);
-  if (!match) return 0.00;
-  return parseFloat(match[1].replace(/,/g, ''));
+    const match = str.match(/৳\s*(\d+(?:,\d{3})*(?:\.\d+)?)/);
+    if (!match) return 0.00;
+    return parseFloat(match[1].replace(/,/g, ''));
 }
 
 
@@ -208,7 +208,7 @@ router.get("/api/drugs", (req, res) => {
     const { page, limit, skip } = getPagination(req.query);
 
     const total = drugs.length;
-    
+
     const data = drugs.slice(
         skip,
         skip + limit
@@ -282,11 +282,11 @@ router.get("/api/drugs/search", (req, res) => {
             unit_price
         }
     })
-    
-    
-    
-    
-    
+
+
+
+
+
 
     res.json({
         data,
@@ -333,8 +333,8 @@ router.get("/api/drugs/alternatives", (req, res) => {
             item.generic_name?.toLowerCase() ===
             drug.generic_name?.toLowerCase()
     );
-    
-    
+
+
 
     const { page, limit, skip } = getPagination(
         req.query
@@ -374,15 +374,15 @@ router.get("/api/drugs/:id", (req, res) => {
     if (isNaN(id)) return res.status(404).json(nonexistent_drug);
     const drug = drugs.find(drug => drug.brand_id === id)
     if (!drug) return res.status(404).json(nonexistent_drug);
-    
+
     const unit_price = getUnitPrice(drug?.package_container)
-    res.json({...drug, unit_price});
+    res.json({ ...drug, unit_price });
 });
 
 
 const turndownService = new TurndownService({
-  headingStyle: 'atx',
-  bulletListMarker: '-'
+    headingStyle: 'atx',
+    bulletListMarker: '-'
 });
 
 const getMarkdown = (html_str) => {
@@ -400,7 +400,7 @@ router.get("/api/generics/:id", (req, res) => {
     if (isNaN(id)) return res.status(404).json(nonexistent_generic);
     let generic = generics.find(drug => drug.generic_id === id)
     if (!generic) return res.status(404).json(nonexistent_generic);
-    
+
     if (Number.parseInt(markdown || '0')) {
         generic = Object.fromEntries(Object.entries(generic).map(([key, value]) => [key, getMarkdown(value)]));
     }
@@ -466,16 +466,16 @@ router.get("/api/drugs/:id/alternatives", (req, res) => {
     const drug = drugs.find(drug => drug.brand_id === id)
     if (!drug) return res.status(404).json(nonexistent_drug);
 
-    const alternatives = drugs.filter(
-        item =>
-            item.brand_id !== id &&
-            item.generic_name?.toLowerCase() ===
-            drug.generic_name?.toLowerCase() &&
-            ((strong_match == 1 ? 0 : 1) || (
-                item.dosage_form?.toLowerCase() ===
-                drug.dosage_form?.toLowerCase() &&
-                item.strength?.toLowerCase() ===
-                drug.strength?.toLowerCase()))
+    const alternatives = drugs.filter(item =>
+        item.brand_id !== id &&
+        item.generic_name?.toLowerCase() === drug.generic_name?.toLowerCase() &&
+        (
+            String(strong_match) !== "1" ||
+            (
+                item.dosage_form?.toLowerCase() === drug.dosage_form?.toLowerCase() &&
+                item.strength?.toLowerCase() === drug.strength?.toLowerCase()
+            )
+        )
     );
 
     const { page, limit, skip } = getPagination(
