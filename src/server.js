@@ -1,496 +1,570 @@
+
 // import "dotenv/config";
-// import { marked } from "marked";
-// import fs from "fs/promises";
-// import path from "path";
-// import express, { json } from "express";
-// import cors from "cors";
-// import mongoose from "mongoose";
-// import connectDB from "./config/database.js";
-// import Drug from "./models/Drug.js";
+import express, { Router } from "express";
+import cors from "cors";
+import { parse } from "csv-parse/sync";
+import fs from "fs/promises";
+import path from "path";
+import { marked } from "marked";
+import TurndownService from 'turndown';
+import crypto from "crypto";
 
-// const app = express();
+const app = express();
+const PORT = process.env.PORT || 3000;
+const router = Router();
 
-// app.use(cors());
-// app.use(json({ limit: "10mb" }));
+app.use(cors());
+app.use(express.json());
 
-// const getPagination = (query) => {
-//     const page = Math.max(parseInt(query.page) || 1, 1);
-
-//     const limit = Math.min(
-//         Math.max(parseInt(query.limit) || 20, 1),
-//         100
-//     );
-
-//     return {
-//         page,
-//         limit,
-//         skip: (page - 1) * limit
-//     };
-// };
+// --------------------------------------------------
+// Load data
+// --------------------------------------------------
 
 
-// const getPaginationMetadata = (page, limit, total) => {
-//     const totalPages = Math.ceil(total / limit);
+const medicinePath = path.join(process.cwd(), "data/medex", "medicine.csv");
+const genericPath = path.join(process.cwd(), "data/medex", "generic.csv");
+let drugs = [];
+let generics = [];
 
-//     return {
-//         page,
-//         limit,
-//         total,
-//         total_pages: totalPages,
-//         has_next_page: page < totalPages,
-//         has_previous_page: page > 1
-//     };
-// };
+const loadDrugs = async () => {
+    try {
+        const drugs_data = await fs.readFile(medicinePath, "utf-8");
+        const generics_data = await fs.readFile(genericPath, "utf-8");
+        drugs = parse(drugs_data, {
+            columns: true,
+            skip_empty_lines: true,
+            cast: (value, context) => {
+                if (context.column === "brand_id") return Number.parseInt(value);
+                return value;
+            }
+        });
+        generics = parse(generics_data, {
+            columns: true,
+            skip_empty_lines: true,
+            cast: (value, context) => {
+                if (context.column === "generic_id") return Number.parseInt(value);
+                return value;
+            }
+        });
 
-// app.get("/", async (req, res) => {
-//     try {
-//         const filePath = path.join(
-//             process.cwd(),
-//             "drug_api_reference.md"
-//         );
+        console.log(`Loaded ${drugs.length} drugs and ${generics.length} generics`);
+    } catch (error) {
+        console.error("Failed to load drugs.csv:", error.message);
+        process.exit(1);
+    }
+};
 
-//         const markdown = await fs.readFile(filePath, "utf-8");
-//         const html = marked.parse(markdown);
 
-//         res.send(`
-//             <!DOCTYPE html>
-//             <html lang="en">
-//             <head>
-//                 <meta charset="UTF-8">
-//                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-//                 <title>Drug API Documentation</title>
-//                 <style>
-//                     body {
-//                         font-family: Arial, sans-serif;
-//                         max-width: 1000px;
-//                         margin: 40px auto;
-//                         padding: 0 24px;
-//                         line-height: 1.6;
-//                         color: #24292f;
-//                     }
+// --------------------------------------------------
+// Helpers
+// --------------------------------------------------
 
-//                     pre {
-//                         background: #f6f8fa;
-//                         padding: 16px;
-//                         border-radius: 8px;
-//                         overflow-x: auto;
-//                     }
+const getPagination = (query) => {
+    const page = Math.max(parseInt(query.page) || 1, 1);
 
-//                     code {
-//                         font-family: Consolas, monospace;
-//                     }
+    const limit = Math.min(
+        Math.max(parseInt(query.limit) || 20, 1),
+        100
+    );
 
-//                     :not(pre) > code {
-//                         background: #f0f0f0;
-//                         padding: 3px 6px;
-//                         border-radius: 4px;
-//                     }
+    const skip = (page - 1) * limit;
 
-//                     table {
-//                         border-collapse: collapse;
-//                         width: 100%;
-//                     }
+    return {
+        page,
+        limit,
+        skip
+    };
+};
 
-//                     th, td {
-//                         border: 1px solid #ddd;
-//                         padding: 10px;
-//                         text-align: left;
-//                     }
+const getPaginationMetadata = (page, limit, total) => {
+    const totalPages = Math.ceil(total / limit);
 
-//                     th {
-//                         background: #f6f8fa;
-//                     }
+    return {
+        page,
+        limit,
+        total,
+        total_pages: totalPages,
+        has_next_page: page < totalPages,
+        has_previous_page: page > 1
+    };
+};
 
-//                     img {
-//                         max-width: 100%;
-//                     }
-//                 </style>
-//             </head>
-//             <body>
-//                 ${html}
-//             </body>
-//             </html>
-//         `);
-//     } catch (error) {
-//         console.error(error);
+const escapeRegex = (value) => {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+};
 
-//         res.status(500).send("Unable to load API documentation");
+// --------------------------------------------------
+// API Key Authentication
+// --------------------------------------------------
+
+const API_KEYS = (process.env.API_KEYS || "")
+    .split(",")
+    .map(key => key.trim())
+    .filter(Boolean);
+
+if (API_KEYS.length === 0) {
+    throw new Error("API_KEYS environment variable is not configured");
+}
+
+const authenticateApiKey = (req, res, next) => {
+    const apiKey = req.headers["x-api-key"];
+
+    if (!apiKey || typeof apiKey !== "string") {
+        return res.status(401).json({
+            error: "API key is required"
+        });
+    }
+
+    const providedKey = Buffer.from(apiKey);
+
+    const isValid = API_KEYS.some(key => {
+        const storedKey = Buffer.from(key);
+
+        return (
+            providedKey.length === storedKey.length &&
+            crypto.timingSafeEqual(providedKey, storedKey)
+        );
+    });
+
+    if (!isValid) {
+        return res.status(403).json({
+            error: "Invalid API key"
+        });
+    }
+
+    next();
+};
+
+// --------------------------------------------------
+// API documentation
+// --------------------------------------------------
+
+router.get("/", async (req, res) => {
+    try {
+        const filePath = path.join(
+            process.cwd(),
+            "drug_api_reference_medex.md"
+        );
+
+        const markdown = await fs.readFile(filePath, "utf-8");
+        const html = marked.parse(markdown);
+
+        res.send(`
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+                <title>Drug API Documentation</title>
+
+                <style>
+                    body {
+                        font-family: Arial, sans-serif;
+                        max-width: 1000px;
+                        margin: 40px auto;
+                        padding: 0 24px;
+                        line-height: 1.6;
+                        color: #24292f;
+                    }
+
+                    pre {
+                        background: #f6f8fa;
+                        padding: 16px;
+                        border-radius: 8px;
+                        overflow-x: auto;
+                    }
+
+                    code {
+                        font-family: Consolas, monospace;
+                    }
+
+                    :not(pre) > code {
+                        background: #f0f0f0;
+                        padding: 3px 6px;
+                        border-radius: 4px;
+                    }
+
+                    table {
+                        border-collapse: collapse;
+                        width: 100%;
+                    }
+
+                    th,
+                    td {
+                        border: 1px solid #ddd;
+                        padding: 10px;
+                        text-align: left;
+                    }
+
+                    th {
+                        background: #f6f8fa;
+                    }
+                </style>
+            </head>
+
+            <body>
+                ${html}
+            </body>
+            </html>
+        `);
+    } catch (error) {
+        console.error(error);
+
+        res.status(500).send(
+            "Unable to load API documentation"
+        );
+    }
+});
+
+// --------------------------------------------------
+// Health check
+// --------------------------------------------------
+
+router.get("/health", (req, res) => {
+    res.status(200).json({
+        status: "healthy",
+        uptime: process.uptime(),
+        timestamp: new Date().toISOString(),
+        services: {
+            api: "healthy",
+            data: "loaded"
+        }
+    });
+});
+
+function getUnitPrice(str) {
+    const match = str.match(/৳\s*(\d+(?:,\d{3})*(?:\.\d+)?)/);
+    if (!match) return 0.00;
+    return parseFloat(match[1].replace(/,/g, ''));
+}
+
+
+router.use("/api", authenticateApiKey);
+
+// --------------------------------------------------
+// GET all drugs
+// --------------------------------------------------
+
+const nonexistent_drug = { error: "Drug not found" }
+const nonexistent_generic = { error: "Generic not found" }
+
+router.get("/api/drugs", (req, res) => {
+    const { page, limit, skip } = getPagination(req.query);
+
+    const total = drugs.length;
+
+    const data = drugs.slice(
+        skip,
+        skip + limit
+    ).map(drug => {
+        const unit_price = getUnitPrice(drug?.package_container)
+        return {
+            ...drug,
+            unit_price
+        }
+    })
+
+    res.json({
+        data,
+        pagination: getPaginationMetadata(
+            page,
+            limit,
+            total
+        )
+    });
+});
+
+// --------------------------------------------------
+// Search drugs by brand name
+// --------------------------------------------------
+
+router.get("/api/drugs/search", (req, res) => {
+    const { brand_name } = req.query;
+
+    if (!brand_name) {
+        return res.status(400).json({
+            error: "brand_name query parameter is required"
+        });
+    }
+
+    const searchTerm = brand_name.trim().toLowerCase();
+
+    if (!searchTerm) {
+        return res.status(400).json({
+            error: "brand_name query parameter cannot be empty"
+        });
+    }
+
+    const matchingDrugs = drugs
+        .filter((drug) =>
+            drug.brand_name?.toLowerCase().includes(searchTerm)
+        )
+        .sort((a, b) => {
+            const aBrand = a.brand_name.toLowerCase();
+            const bBrand = b.brand_name.toLowerCase();
+
+            const aStartsWith = aBrand.startsWith(searchTerm);
+            const bStartsWith = bBrand.startsWith(searchTerm);
+
+            // Prefix matches first
+            if (aStartsWith && !bStartsWith) return -1;
+            if (!aStartsWith && bStartsWith) return 1;
+
+            // Alphabetical order within each group
+            return aBrand.localeCompare(bBrand);
+        });
+
+    const { page, limit, skip } = getPagination(req.query);
+
+    const data = matchingDrugs.slice(
+        skip,
+        skip + limit
+    ).map(drug => {
+        const unit_price = getUnitPrice(drug?.package_container)
+        return {
+            ...drug,
+            unit_price
+        }
+    })
+
+
+
+
+
+
+    res.json({
+        data,
+        pagination: getPaginationMetadata(
+            page,
+            limit,
+            matchingDrugs.length
+        )
+    });
+});
+
+// --------------------------------------------------
+// GET alternatives by brand name
+// --------------------------------------------------
+
+router.get("/api/drugs/alternatives", (req, res) => {
+    const { brand_name } = req.query;
+
+    if (!brand_name) {
+        return res.status(400).json({
+            error: "brand_name query parameter is required"
+        });
+    }
+
+    const searchTerm = brand_name.trim();
+
+    const drugIndex = drugs.findIndex(
+        (drug) =>
+            drug.brand_name?.toLowerCase() ===
+            searchTerm.toLowerCase()
+    );
+
+    if (drugIndex === -1) {
+        return res.status(404).json({
+            error: "Drug not found"
+        });
+    }
+
+    const drug = drugs[drugIndex];
+
+    const alternatives = drugs.filter(
+        (item, index) =>
+            index !== drugIndex &&
+            item.generic_name?.toLowerCase() ===
+            drug.generic_name?.toLowerCase()
+    );
+
+
+
+    const { page, limit, skip } = getPagination(
+        req.query
+    );
+
+    const data = alternatives.slice(
+        skip,
+        skip + limit
+    ).map(drug => {
+        const unit_price = getUnitPrice(drug?.package_container)
+        return {
+            ...drug,
+            unit_price
+        }
+    })
+
+    res.json({
+        drug: {
+            ...drug,
+            id: drugIndex
+        },
+        alternatives: data,
+        pagination: getPaginationMetadata(
+            page,
+            limit,
+            alternatives.length
+        )
+    });
+});
+
+// --------------------------------------------------
+// GET drug by ID
+// --------------------------------------------------
+
+router.get("/api/drugs/:id", (req, res) => {
+    const id = Number.parseInt(req.params.id)
+    if (isNaN(id)) return res.status(404).json(nonexistent_drug);
+    const drug = drugs.find(drug => drug.brand_id === id)
+    if (!drug) return res.status(404).json(nonexistent_drug);
+
+    const unit_price = getUnitPrice(drug?.package_container)
+    res.json({ ...drug, unit_price });
+});
+
+
+const turndownService = new TurndownService({
+    headingStyle: 'atx',
+    bulletListMarker: '-'
+});
+
+const getMarkdown = (html_str) => {
+    if (typeof html_str != "string") return html_str;
+    return turndownService.turndown(html_str);
+}
+
+// --------------------------------------------------
+// GET generic by ID
+// --------------------------------------------------
+
+router.get("/api/generics/:id", (req, res) => {
+    const id = Number.parseInt(req.params.id);
+    const { markdown } = req.query
+    if (isNaN(id)) return res.status(404).json(nonexistent_generic);
+    let generic = generics.find(drug => drug.generic_id === id)
+    if (!generic) return res.status(404).json(nonexistent_generic);
+
+    if (Number.parseInt(markdown || '0')) {
+        generic = Object.fromEntries(Object.entries(generic).map(([key, value]) => [key, getMarkdown(value)]));
+    }
+    res.json(generic);
+});
+
+
+// --------------------------------------------------
+// GET generic from brand id
+// --------------------------------------------------
+
+// router.get("/api/generics", (req, res) => {
+//     const { brand_id } = req.query;
+//     const { markdown } = req.query;
+
+//     const drug = drugs.find(drug => drug.brand_id === Number.parseInt(brand_id || '-1'))
+//     if (!drug) return res.status(404).json(nonexistent_drug);
+
+
+//     let generic = generics.find(generic => generic.generic_name?.toLowerCase() === drug.generic_name?.toLowerCase())
+//     if (!generic) return res.status(404).json(nonexistent_generic);
+
+//     if (Number.parseInt(markdown || '0')) {
+//         generic = Object.fromEntries(Object.entries(generic).map(([key, value]) => [key, getMarkdown(value)]));
 //     }
+
+//     res.json(generic);
 // });
 
-
-// app.get("/health", async (req, res) => {
-//     const mongoStatus =
-//         mongoose.connection.readyState === 1
-//             ? "connected"
-//             : "disconnected";
-
-//     const isHealthy = mongoStatus === "connected";
-
-//     res.status(isHealthy ? 200 : 503).json({
-//         status: isHealthy ? "healthy" : "unhealthy",
-//         uptime: process.uptime(),
-//         timestamp: new Date().toISOString(),
-//         services: {
-//             api: "healthy",
-//             mongodb: mongoStatus
-//         }
-//     });
-// });
-
-
-// // GET /api/drugs?page=1&limit=20
-// app.get("/api/drugs", async (req, res) => {
-//     try {
-//         const { page, limit, skip } = getPagination(req.query);
-
-//         const [data, total] = await Promise.all([
-//             Drug.find()
-//                 .sort({ brand_name: 1, _id: 1 })
-//                 .skip(skip)
-//                 .limit(limit),
-
-//             Drug.countDocuments()
-//         ]);
-
-//         res.json({
-//             data,
-//             pagination: getPaginationMetadata(page, limit, total)
-//         });
-
-//     } catch (error) {
-//         console.error(error);
-
-//         res.status(500).json({
-//             error: "Internal server error"
-//         });
-//     }
-// });
-
-
-// // GET /api/drugs/:id
-// app.get("/api/drugs/:id", async (req, res) => {
-//     try {
-//         const { id } = req.params;
-
-//         if (!mongoose.Types.ObjectId.isValid(id)) {
-//             return res.status(400).json({
-//                 error: "Invalid drug ID"
-//             });
-//         }
-
-//         const drug = await Drug.findById(id);
-
-//         if (!drug) {
-//             return res.status(404).json({
-//                 error: "Drug not found"
-//             });
-//         }
-
-//         res.json(drug);
-//     } catch (error) {
-//         console.error(error);
-
-//         res.status(500).json({
-//             error: "Failed to retrieve drug"
-//         });
-//     }
-// });
-
-
-// // GET /api/drugs/search?brand_name=napa&page=1&limit=20
-// app.get("/api/drugs/search", async (req, res) => {
-//     try {
-//         const { brand_name } = req.query;
-
-//         if (!brand_name || !brand_name.trim()) {
-//             return res.status(400).json({
-//                 error: "brand_name is required"
-//             });
-//         }
-
-//         const { page, limit, skip } = getPagination(req.query);
-
-//         const filter = {
-//             brand_name: {
-//                 $regex: brand_name.trim().replace(
-//                     /[.*+?^${}()|[\]\\]/g,
-//                     "\\$&"
-//                 ),
-//                 $options: "i"
-//             }
-//         };
-
-//         const [data, total] = await Promise.all([
-//             Drug.find(filter)
-//                 .sort({ brand_name: 1, _id: 1 })
-//                 .skip(skip)
-//                 .limit(limit),
-
-//             Drug.countDocuments(filter)
-//         ]);
-
-//         res.json({
-//             data,
-//             pagination: getPaginationMetadata(page, limit, total)
-//         });
-
-//     } catch (error) {
-//         console.error(error);
-
-//         res.status(500).json({
-//             error: "Internal server error"
-//         });
-//     }
-// });
-
-
-
-// // POST /api/drugs
-// app.post("/api/drugs", async (req, res) => {
-//     try {
-//         const drug = await Drug.create(req.body);
-
-//         res.status(201).json(drug);
-
-//     } catch (error) {
-//         if (error.name === "ValidationError") {
-//             return res.status(400).json({
-//                 error: error.message
-//             });
-//         }
-
-//         console.error(error);
-
-//         res.status(500).json({
-//             error: "Internal server error"
-//         });
-//     }
-// });
-
-
-
-// // POST /api/drugs/bulk
-// app.post("/api/drugs/bulk", async (req, res) => {
-//     try {
-//         const drugs = req.body;
-
-//         if (!Array.isArray(drugs) || drugs.length === 0) {
-//             return res.status(400).json({
-//                 error: "Request body must be a non-empty array"
-//             });
-//         }
-
-//         const BATCH_SIZE = 500;
-//         let inserted = 0;
-
-//         for (let i = 0; i < drugs.length; i += BATCH_SIZE) {
-//             const batch = drugs.slice(i, i + BATCH_SIZE);
-
-//             const result = await Drug.insertMany(batch, {
-//                 ordered: true
-//             });
-
-//             inserted += result.length;
-//         }
-
-//         res.status(201).json({
-//             message: `${inserted} drugs added successfully`,
-//             inserted
-//         });
-
-//     } catch (error) {
-//         console.error(error);
-
-//         res.status(500).json({
-//             error: error.message,
-//             message: "Bulk insertion failed"
-//         });
-//     }
-// });
-
-
-
-// // GET /api/drugs/:id/alternatives?page=1&limit=20
-// app.get("/api/drugs/:id/alternatives", async (req, res) => {
-//     try {
-//         const { id } = req.params;
-
-//         if (!mongoose.Types.ObjectId.isValid(id)) {
-//             return res.status(400).json({
-//                 error: "Invalid drug ID"
-//             });
-//         }
-
-//         const { page, limit, skip } = getPagination(req.query);
-
-//         const drug = await Drug.findById(id);
-
-//         if (!drug) {
-//             return res.status(404).json({
-//                 error: "Drug not found"
-//             });
-//         }
-
-//         if (!drug.generic_name) {
-//             return res.json({
-//                 drug,
-//                 alternatives: [],
-//                 pagination: getPaginationMetadata(page, limit, 0)
-//             });
-//         }
-
-//         // Find other drugs with the same generic name
-//         const filter = {
-//             generic_name: drug.generic_name,
-//             _id: { $ne: drug._id }
-//         };
-
-//         const [alternatives, total] = await Promise.all([
-//             Drug.find(filter)
-//                 .sort({ brand_name: 1, _id: 1 })
-//                 .skip(skip)
-//                 .limit(limit),
-
-//             Drug.countDocuments(filter)
-//         ]);
-
-//         res.json({
-//             drug,
-//             alternatives,
-//             pagination: getPaginationMetadata(page, limit, total)
-//         });
-
-//     } catch (error) {
-//         console.error(error);
-
-//         res.status(500).json({
-//             error: "Internal server error"
-//         });
-//     }
-// });
-
-
-// // FIND ALTERNATIVES BY BRAND NAME
-// // GET /api/drugs/alternatives?brand_name=Napa&page=1&limit=20
-// app.get("/api/drugs/alternatives", async (req, res) => {
-//     try {
-//         const { brand_name } = req.query;
-
-//         if (!brand_name || !brand_name.trim()) {
-//             return res.status(400).json({
-//                 error: "brand_name is required"
-//             });
-//         }
-
-//         const { page, limit, skip } = getPagination(req.query);
-
-//         const drug = await Drug.findOne({
-//             brand_name: {
-//                 $regex: `^${brand_name.trim().replace(
-//                     /[.*+?^${}()|[\]\\]/g,
-//                     "\\$&"
-//                 )}$`,
-//                 $options: "i"
-//             }
-//         });
-
-//         if (!drug) {
-//             return res.status(404).json({
-//                 error: "Drug not found"
-//             });
-//         }
-
-//         if (!drug.generic_name) {
-//             return res.json({
-//                 drug,
-//                 alternatives: [],
-//                 pagination: getPaginationMetadata(page, limit, 0)
-//             });
-//         }
-
-//         const filter = {
-//             generic_name: drug.generic_name,
-//             _id: { $ne: drug._id }
-//         };
-
-//         const [alternatives, total] = await Promise.all([
-//             Drug.find(filter)
-//                 .sort({ brand_name: 1, _id: 1 })
-//                 .skip(skip)
-//                 .limit(limit),
-
-//             Drug.countDocuments(filter)
-//         ]);
-
-//         res.json({
-//             drug,
-//             alternatives,
-//             pagination: getPaginationMetadata(page, limit, total)
-//         });
-
-//     } catch (error) {
-//         console.error(error);
-
-//         res.status(500).json({
-//             error: "Internal server error"
-//         });
-//     }
-// });
-
-
-
-// // FIND BRAND NAMES BY GENERIC NAME
-// // GET /api/drugs/brands?generic_name=Paracetamol&page=1&limit=20
-// app.get("/api/drugs/brands", async (req, res) => {
-//     try {
-//         const { generic_name } = req.query;
-
-//         if (!generic_name || !generic_name.trim()) {
-//             return res.status(400).json({
-//                 error: "generic_name is required"
-//             });
-//         }
-
-//         const { page, limit, skip } = getPagination(req.query);
-
-
-//         const filter = {
-//             generic_name
-//         };
-
-//         const [brands_names, total] = await Promise.all([
-//             Drug.find(filter)
-//                 .sort({ brand_name: 1, _id: 1 })
-//                 .skip(skip)
-//                 .limit(limit),
-
-//             Drug.countDocuments(filter)
-//         ]);
-
-//         res.json({
-//             generic_name,
-//             brands_names,
-//             pagination: getPaginationMetadata(page, limit, total)
-//         });
-
-//     } catch (error) {
-//         console.error(error);
-
-//         res.status(500).json({
-//             error: "Internal server error"
-//         });
-//     }
-// });
-
-// const PORT = process.env.PORT || 3000;
-// const startServer = async () => {
-//     await connectDB();
-//     app.listen(PORT, () => {
-//         console.log(`Server running on http://localhost:${PORT}`);
-//     });
-// };
-
-// startServer();
-
-
+// --------------------------------------------------
+// GET generic from generic name
+// --------------------------------------------------
+
+router.get("/api/generics", (req, res) => {
+    const { generic_name } = req.query;
+    const { markdown } = req.query;
+
+    if (!generic_name) {
+        return res.status(400).json({
+            error: "generic_name query parameter is required"
+        });
+    }
+
+    let generic = generics.find(generic => generic.generic_name?.toLowerCase() === generic_name.toLowerCase())
+    if (!generic) return res.status(404).json(nonexistent_generic);
+
+    if (Number.parseInt(markdown || '0')) {
+        generic = Object.fromEntries(Object.entries(generic).map(([key, value]) => [key, getMarkdown(value)]));
+    }
+
+    res.json(generic);
+});
+
+// --------------------------------------------------
+// GET alternatives by drug ID
+// --------------------------------------------------
+
+router.get("/api/drugs/:id/alternatives", (req, res) => {
+    const id = Number.parseInt(req.params.id)
+    const { strong_match } = req.query;
+
+    if (isNaN(id)) return res.status(404).json(nonexistent_drug);
+    const drug = drugs.find(drug => drug.brand_id === id)
+    if (!drug) return res.status(404).json(nonexistent_drug);
+
+    const alternatives = drugs.filter(item =>
+        item.brand_id !== id &&
+        item.generic_name?.toLowerCase() === drug.generic_name?.toLowerCase() &&
+        (
+            String(strong_match) !== "1" ||
+            (
+                item.dosage_form?.toLowerCase() === drug.dosage_form?.toLowerCase() &&
+                item.strength?.toLowerCase() === drug.strength?.toLowerCase()
+            )
+        )
+    );
+
+    const { page, limit, skip } = getPagination(
+        req.query
+    );
+
+    const data = alternatives.slice(
+        skip,
+        skip + limit
+    ).map(drug => {
+        const unit_price = getUnitPrice(drug?.package_container)
+        return {
+            ...drug,
+            unit_price
+        }
+    })
+
+    res.json({
+        drug,
+        alternatives: data,
+        pagination: getPaginationMetadata(
+            page,
+            limit,
+            alternatives.length
+        )
+    });
+});
+
+// app.use('/~drugdata/medex', router);
+app.use('/', router);
+
+
+// --------------------------------------------------
+// Start server
+// --------------------------------------------------
+
+const startServer = async () => {
+    await loadDrugs();
+
+    app.listen(PORT, () => {
+        console.log(
+            `Server running on http://localhost:${PORT}`
+        );
+    });
+};
+
+startServer();
