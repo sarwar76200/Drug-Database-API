@@ -7,6 +7,7 @@ import fs from "fs/promises";
 import path from "path";
 import { marked } from "marked";
 import TurndownService from 'turndown';
+import crypto from "crypto";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -90,6 +91,48 @@ const getPaginationMetadata = (page, limit, total) => {
 
 const escapeRegex = (value) => {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+};
+
+// --------------------------------------------------
+// API Key Authentication
+// --------------------------------------------------
+
+const API_KEYS = (process.env.API_KEYS || "")
+    .split(",")
+    .map(key => key.trim())
+    .filter(Boolean);
+
+if (API_KEYS.length === 0) {
+    throw new Error("API_KEYS environment variable is not configured");
+}
+
+const authenticateApiKey = (req, res, next) => {
+    const apiKey = req.headers["x-api-key"];
+
+    if (!apiKey || typeof apiKey !== "string") {
+        return res.status(401).json({
+            error: "API key is required"
+        });
+    }
+
+    const providedKey = Buffer.from(apiKey);
+
+    const isValid = API_KEYS.some(key => {
+        const storedKey = Buffer.from(key);
+
+        return (
+            providedKey.length === storedKey.length &&
+            crypto.timingSafeEqual(providedKey, storedKey)
+        );
+    });
+
+    if (!isValid) {
+        return res.status(403).json({
+            error: "Invalid API key"
+        });
+    }
+
+    next();
 };
 
 // --------------------------------------------------
@@ -196,6 +239,8 @@ function getUnitPrice(str) {
     return parseFloat(match[1].replace(/,/g, ''));
 }
 
+
+router.use("/api", authenticateApiKey);
 
 // --------------------------------------------------
 // GET all drugs

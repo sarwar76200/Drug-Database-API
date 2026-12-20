@@ -12,13 +12,72 @@ https://drug-database-api.onrender.com
 
 Replace this URL with your deployed API domain.
 
-## Response Format
+---
 
-All responses are returned in JSON format.
+# 1. Authentication
+
+This API uses API key authentication to control access to its endpoints.
+
+Every request to an authenticated endpoint must include a valid API key in the HTTP request header.
+
+### Request Header
+
+| Header | Required | Description |
+|---|---|---|
+| `x-api-key` | Yes | Your API authentication key |
+
+**Example**
+
+```http
+GET /api/drugs HTTP/1.1
+Host: https://drug-database-api.onrender.com
+x-api-key: YOUR_API_KEY
+```
+
+### Public Endpoints
+
+The following endpoints do not require authentication:
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/` | API documentation |
+| GET | `/health` | Health check |
+
+All endpoints under `/api/` require a valid API key.
+
+### Authentication Errors
+
+| HTTP Status | Error | Description |
+|---|---|---|
+| 401 | `API key is required` | API key was not provided |
+| 403 | `Invalid API key` | Provided API key is invalid |
+
+**Example: Missing API Key**
+
+```json
+{
+  "error": "API key is required"
+}
+```
+
+**Example: Invalid API Key**
+
+```json
+{
+  "error": "Invalid API key"
+}
+```
+
+### Security Notes
+
+- Keep your API key confidential.
+- Never expose API keys in frontend applications or public repositories.
+- Always use HTTPS when communicating with the API.
+- Contact the API administrator if your API key needs to be rotated or revoked.
 
 ---
 
-# 1. Health Check
+# 2. Health Check
 
 Check whether the API is running and the data has been loaded.
 
@@ -44,9 +103,9 @@ GET /health
 
 ---
 
-# 2. Drugs
+# 3. Drugs
 
-## 2.1 Get All Drugs
+## 3.1 Get All Drugs
 
 Retrieve a paginated list of all available drugs.
 
@@ -96,7 +155,7 @@ GET /api/drugs?page=1&limit=20
 
 Each drug object contains the original database fields along with the calculated `unit_price`.
 
-## 2.2 Get Drug by ID
+## 3.2 Get Drug by ID
 
 Retrieve a specific drug using its brand ID.
 
@@ -131,7 +190,7 @@ GET /api/drugs/123
 }
 ```
 
-## 2.3 Search Drugs by Brand Name
+## 3.3 Search Drugs by Brand Name
 
 Search for drugs using their brand names.
 
@@ -201,9 +260,7 @@ Missing or empty `brand_name`:
 }
 ```
 
----
-
-## 2.4 Get Drug Alternatives by Brand Name
+## 3.4 Get Drug Alternatives by Brand Name
 
 Retrieve alternative brands containing the same generic medicine as the specified brand.
 
@@ -278,9 +335,7 @@ GET /api/drugs/alternatives?brand_name=Napa&page=1&limit=20
 }
 ```
 
----
-
-## 2.5 Get Drug Alternatives by ID
+## 3.5 Get Drug Alternatives by ID
 
 Retrieve alternative brands using a drug's brand ID.
 
@@ -306,7 +361,7 @@ GET /api/drugs/:id/alternatives
 | page | Integer | No | 1 | Page number |
 | limit | Integer | No | 20 | Number of records per page (maximum 100) |
 
-**Example Request**
+**Example Requests**
 
 Default matching:
 
@@ -361,9 +416,9 @@ GET /api/drugs/123/alternatives?strong_match=1
 
 ---
 
-# 3. Generics
+# 4. Generics
 
-## 3.1 Get Generic by ID
+## 4.1 Get Generic by ID
 
 Retrieve generic medicine information using its generic ID.
 
@@ -385,7 +440,9 @@ GET /api/generics/:id
 |---|---|---|---|---|
 | markdown | Integer | No | 0 | Set to `1` to convert HTML fields into Markdown |
 
-**Example Request**
+**Example Requests**
+
+Without Markdown conversion:
 
 ```http
 GET /api/generics/123
@@ -408,7 +465,7 @@ GET /api/generics/123?markdown=1
 }
 ```
 
-## 3.2 Get Generic by Name
+## 4.2 Get Generic by Name
 
 Retrieve generic medicine information using its exact generic name.
 
@@ -425,7 +482,9 @@ GET /api/generics
 | generic_name | String | Yes | - | Exact generic name |
 | markdown | Integer | No | 0 | Set to `1` to convert HTML fields into Markdown |
 
-**Example Request**
+**Example Requests**
+
+Without Markdown conversion:
 
 ```http
 GET /api/generics?generic_name=Paracetamol
@@ -456,7 +515,7 @@ GET /api/generics?generic_name=Paracetamol&markdown=1
 
 ---
 
-# 4. Pagination
+# 5. Pagination
 
 The following endpoints support pagination:
 
@@ -487,7 +546,7 @@ The following endpoints support pagination:
 
 ---
 
-# 5. Error Handling
+# 6. Error Handling
 
 The API uses standard HTTP status codes.
 
@@ -495,6 +554,8 @@ The API uses standard HTTP status codes.
 |---|---|
 | 200 | Request successful |
 | 400 | Missing or invalid required query parameter |
+| 401 | API key is missing |
+| 403 | API key is invalid |
 | 404 | Drug or generic not found |
 | 500 | Internal server error |
 
@@ -526,7 +587,7 @@ Generic not found:
 
 ---
 
-# 6. Additional Information
+# 7. Additional Information
 
 ### Unit Price
 
@@ -538,15 +599,6 @@ If a price cannot be extracted, the API returns `0.00`.
 
 Drug brand searches, drug alternative matching, and generic name matching are case-insensitive.
 
-### Data Source
-
-The API uses CSV files as its data source:
-
-- `medicine.csv` – Medicine and brand information.
-- `generic.csv` – Generic medicine information.
-
-Data is loaded when the application starts.
-
 ### CORS
 
 Cross-Origin Resource Sharing (CORS) is enabled, allowing requests from different origins.
@@ -557,19 +609,19 @@ All API responses use JSON, except the root documentation endpoint (`GET /`), wh
 
 ---
 
-# 7. Endpoint Summary
+# 8. Endpoint Summary
 
-| Method | Endpoint | Description |
+| Method | Endpoint | Authentication |
 |---|---|---|
-| GET | `/` | API documentation |
-| GET | `/health` | Health check |
-| GET | `/api/drugs` | Get all drugs |
-| GET | `/api/drugs/:id` | Get drug by ID |
-| GET | `/api/drugs/search` | Search drugs by brand name |
-| GET | `/api/drugs/alternatives` | Get alternatives by brand name |
-| GET | `/api/drugs/:id/alternatives` | Get alternatives by drug ID |
-| GET | `/api/generics/:id` | Get generic by ID |
-| GET | `/api/generics` | Get generic by name |
+| GET | `/` | Public |
+| GET | `/health` | Public |
+| GET | `/api/drugs` | API Key |
+| GET | `/api/drugs/:id` | API Key |
+| GET | `/api/drugs/search` | API Key |
+| GET | `/api/drugs/alternatives` | API Key |
+| GET | `/api/drugs/:id/alternatives` | API Key |
+| GET | `/api/generics/:id` | API Key |
+| GET | `/api/generics` | API Key |
 
 ---
 
